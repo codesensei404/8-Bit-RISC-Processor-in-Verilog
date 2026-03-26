@@ -823,4 +823,4 @@ module TimingGen(
             {T0, T1, T2, T3, T4} <= {T4, T0, T1, T2, T3};
         end
     end
-endmodule
+endmodule 

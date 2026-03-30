@@ -1,6 +1,6 @@
 module processor(
     input Clk,
-    input Reset,
+    input Reset, 
     input [7:0] InpExtWorld1,
     input [7:0] InpExtWorld2,
     input [7:0] InpExtWorld3,

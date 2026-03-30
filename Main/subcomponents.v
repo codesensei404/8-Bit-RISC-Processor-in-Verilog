@@ -3,7 +3,7 @@ module ALU8(
     input Clk,
     input Reset,
     input [7:0] Operand1,
-    input [7:0] Operand2,
+    input [7:0] Operand2, 
     input [7:0] Opcode,
     input ALUSave,
     input ZflagSave,

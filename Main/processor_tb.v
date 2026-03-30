@@ -2,7 +2,7 @@
 
 module processor_tb;
     reg Clk;
-    reg Reset;
+    reg Reset; 
     reg [7:0] InpExtWorld1;
     reg [7:0] InpExtWorld2;
     reg [7:0] InpExtWorld3;

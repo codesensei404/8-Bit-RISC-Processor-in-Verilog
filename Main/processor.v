@@ -1,0 +1,222 @@
+module processor(
+    input Clk,
+    input Reset,
+    input [7:0] InpExtWorld1,
+    input [7:0] InpExtWorld2,
+    input [7:0] InpExtWorld3,
+    input [7:0] InpExtWorld4,
+    output [7:0] OutExtWorld1,
+    output [7:0] OutExtWorld2,
+    output [7:0] OutExtWorld3,
+    output [7:0] OutExtWorld4
+);
+
+    // Internal Wire Declarations according to doc file    
+    // Timing Wires
+    wire T0, T1, T2, T3, T4;
+    
+    // Control Signals Wires
+    wire InstRead, PCenable, PCupdate;
+    wire SRAMRead, SRAMWrite;
+    wire StackRead, StackWrite;
+    wire ALUSave, ZflagSave, CflagSave;
+    wire INportRead, OUTportWrite;
+    wire RegFileRead, RegFileWrite;
+    wire [1:0] WBsel;
+    
+    // Instruction Breakdown Wires
+    wire [31:0] Inst_Dataout;
+    wire [7:0] Opcode;
+    wire [3:0] Destin, Source1, Source2, Source3, ADDR4;
+    wire [11:0] ADDR;
+    wire [7:0] ImmData;
+    
+    // Datapath Data Wires
+    wire [11:0] PC;
+    wire [7:0] WB_out;
+    wire [7:0] RF_Dataout1, RF_Dataout2, RF_Dataout3;
+    wire [7:0] ALUout, ALUout2;
+    wire Zflag, Cflag;
+    
+    // Memory and Port Wires
+    wire [7:0] SRAM_out;
+    wire [7:0] Stack_out;
+    wire [7:0] Inport_out;
+
+
+    // --- MUX and Routing Logic ---
+    
+    // 1. Multiplexing Memory Outputs (SRAM vs Stack) for WriteBack stage
+    wire [7:0] combined_mem_out;
+    assign combined_mem_out = StackRead ? Stack_out : SRAM_out;
+    
+    // 2. Multiplexing Stack Write Data (MULT High Byte vs Standard Register Push)
+    wire [7:0] stack_write_data;
+    assign stack_write_data = (Opcode == 8'h27) ? ALUout2 : RF_Dataout1;
+
+    // 3. Immediate Operand MUX Logic (Fixes ADDI, SUBI, CMPI, etc.)
+    wire is_imm_op = (Opcode == 8'h02 || Opcode == 8'h05 || Opcode == 8'h08 || 
+                      Opcode == 8'h0A || Opcode == 8'h0C || Opcode == 8'h0E);
+    wire [7:0] alu_operand2_in = is_imm_op ? ImmData : RF_Dataout2;
+
+    // 4. SRAM Address and Data MUX Logic (Fixes LOADI/STOREI)
+    // Construct the 12-bit X-Pointer (XP) from RS1[3:0] and RS2[7:0]
+    wire [11:0] XP = {RF_Dataout1[3:0], RF_Dataout2[7:0]};
+    wire is_xpointer_op = (Opcode == 8'h15 || Opcode == 8'h17);
+
+    // Select proper SRAM inputs depending on if we are using the internal pointer or normal ADDR
+    wire [11:0] sram_addr_in = is_xpointer_op ? XP : ADDR;
+    wire [7:0] sram_data_in  = (Opcode == 8'h17) ? RF_Dataout3 : RF_Dataout1; 
+
+
+    // --- Module Instances ---
+
+    // 1. Timing Generator
+    TimingGen timer (
+        .Clk(Clk),
+        .Reset(Reset),
+        .T0(T0), .T1(T1), .T2(T2), .T3(T3), .T4(T4)
+    );
+
+    // 2. Program Counter
+    ProgCounter pc_unit (
+        .Clk(Clk),
+        .Reset(Reset),
+        .PCenable(PCenable),
+        .PCupdate(PCupdate),
+        .Address(ADDR),     // Currently hardwired to instruction ADDR (Needs fix for RET)
+        .PC(PC)
+    );
+
+    // 3. Instruction Memory
+    InstMEM4096 inst_mem (
+        .Clk(Clk),
+        .Reset(Reset),
+        .Address(PC),
+        .InstRead(InstRead),
+        .Dataout(Inst_Dataout),
+        .Opcode(Opcode),
+        .Destin(Destin),
+        .Source1(Source1),
+        .Source2(Source2),
+        .Source3(Source3),
+        .ADDR(ADDR),
+        .ImmData(ImmData),
+        .ADDR4(ADDR4)
+    );
+
+    // 4. Control Logic
+    ControlLogic ctrl_unit (
+        .Clk(Clk),
+        .Reset(Reset),
+        .T0(T0), .T1(T1), .T2(T2), .T3(T3), .T4(T4),
+        .Zflag(Zflag),
+        .Cflag(Cflag),
+        .Opcode(Opcode),
+        .InstRead(InstRead),
+        .PCenable(PCenable),
+        .PCupdate(PCupdate),
+        .SRAMRead(SRAMRead),
+        .SRAMWrite(SRAMWrite),
+        .StackRead(StackRead),
+        .StackWrite(StackWrite),
+        .ALUSave(ALUSave),
+        .ZflagSave(ZflagSave),
+        .CflagSave(CflagSave),
+        .INportRead(INportRead),
+        .OUTportWrite(OUTportWrite),
+        .RegFileRead(RegFileRead),
+        .RegFileWrite(RegFileWrite),
+        .WBsel(WBsel)
+    );
+
+    // 5. Register File
+    RegisterFile reg_file (
+        .Clk(Clk),
+        .Reset(Reset),
+        .RegFileRead(RegFileRead),
+        .RegFileWrite(RegFileWrite),
+        .Datain(WB_out),
+        .Source1(Source1),
+        .Source2(Source2),
+        .Source3(Source3),
+        .Destin(Destin),
+        .Dataout1(RF_Dataout1),
+        .Dataout2(RF_Dataout2),
+        .Dataout3(RF_Dataout3)
+    );
+
+    // 6. ALU (8-Bit)
+    ALU8 alu_unit (
+        .Clk(Clk),
+        .Reset(Reset),
+        .Operand1(RF_Dataout1),
+        .Operand2(alu_operand2_in),  // Multiplexed input
+        .Opcode(Opcode),
+        .ALUSave(ALUSave),
+        .ZflagSave(ZflagSave),
+        .CflagSave(CflagSave),
+        .Zflag(Zflag),
+        .Cflag(Cflag),
+        .ALUout(ALUout),
+        .ALUout2(ALUout2)
+    );
+
+    // 7. Data Memory (SRAM 4096)
+    SRAM4096 data_mem (
+        .Clk(Clk),
+        .Reset(Reset),
+        .Address(sram_addr_in),      // Multiplexed input
+        .SRAMRead(SRAMRead),
+        .SRAMWrite(SRAMWrite),
+        .Datain(sram_data_in),       // Multiplexed input
+        .Dataout(SRAM_out)
+    );
+
+    // 8. Stack Memory
+    Stack256 stack_unit (
+        .Clk(Clk),
+        .Reset(Reset),
+        .StackRead(StackRead),
+        .StackWrite(StackWrite),
+        .Datain(stack_write_data), // Driven by our custom Stack Datain logic
+        .Dataout(Stack_out)
+    );
+
+    // 9. Input Ports
+    INport in_ports (
+        .Clk(Clk),
+        .Reset(Reset),
+        .INportRead(INportRead),
+        .InpExtWorld1(InpExtWorld1),
+        .InpExtWorld2(InpExtWorld2),
+        .InpExtWorld3(InpExtWorld3),
+        .InpExtWorld4(InpExtWorld4),
+        .Address(ADDR4),
+        .Dataout(Inport_out)
+    );
+
+    // 10. Output Ports
+    OUTport out_ports (
+        .Clk(Clk),
+        .Reset(Reset),
+        .Address(ADDR4),
+        .Datain(RF_Dataout1), // Send data from Register Source1 to external world
+        .OUTportWrite(OUTportWrite),
+        .OutExtWorld1(OutExtWorld1),
+        .OutExtWorld2(OutExtWorld2),
+        .OutExtWorld3(OutExtWorld3),
+        .OutExtWorld4(OutExtWorld4)
+    );
+
+    // 11. WriteBack MUX
+    WriteBackMUX wb_mux (
+        .alu_out(ALUout),
+        .mem_out(combined_mem_out),
+        .imm_data(ImmData),
+        .inport_data(Inport_out),
+        .sel(WBsel),
+        .out(WB_out)
+    );
+
+endmodule

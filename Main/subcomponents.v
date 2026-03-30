@@ -81,6 +81,17 @@ module ALU8(
                 next_C = temp9[8];
                 next_Z = (next_ALUout == 8'h00);
             end
+            8'h12: begin 
+                // MOV RD <- RS1: Pass Operand1 straight through to WriteBack
+                next_ALUout = Operand1;
+                next_Z = Zflag;
+                next_C = Cflag;
+            end
+            8'h13: begin 
+                next_ALUout = {Cflag, 6'b000000, Zflag};
+                next_Z = (next_ALUout == 8'h00);
+                next_C = 1'b0;
+            end
             8'h18: begin 
                 next_ALUout = {1'b0, Operand1[7:1]};
                 next_C = Operand1[0];
@@ -117,8 +128,7 @@ module ALU8(
                 next_Z = (next_ALUout == 8'h00);
             end
             8'h27: begin 
-                // MULT uses upper 8 bits for overflow. The processor will either 
-                // ignore ALUout2 (if 8-bit strict) or route it in the top level.
+                // MULT uses upper 8 bits for overflow.
                 temp16 = Operand1 * Operand2;
                 next_ALUout = temp16[7:0];
                 next_ALUout2 = temp16[15:8];
@@ -153,7 +163,6 @@ module ALU8(
             end
         end
     end
-
 endmodule
 
 // WriteBack MUX
@@ -233,7 +242,7 @@ module ControlLogic(
             8'h07, 8'h08: begin is_alu = 1; is_flag_update = 1; end
             8'h09, 8'h0A, 8'h0B, 8'h0C, 8'h0D, 8'h0E, 8'h0F, 8'h10: begin is_alu = 1; is_alu_wb = 1; is_flag_update = 1; end
             8'h11: is_movi = 1; 
-            8'h12: is_mov = 1;  
+            8'h12: begin is_alu = 1; is_alu_wb = 1; is_mov = 1; end  
             8'h13: is_movf = 1; 
             8'h14: is_load = 1; 
             8'h15: is_loadi = 1; 
@@ -307,7 +316,7 @@ module ControlLogic(
             if (T3) begin
                 if (is_load || is_loadi) SRAMRead = 1'b1;
                 if (is_store || is_storei) SRAMWrite = 1'b1;
-                if (is_push || is_call) StackWrite = 1'b1;
+                if (is_push || is_call || is_mult) StackWrite = 1'b1; // Fixed MULT logic here
                 if (is_pop || is_ret) StackRead = 1'b1;
                 if (is_in) INportRead = 1'b1;
                 if (is_out) OUTportWrite = 1'b1;
@@ -437,11 +446,12 @@ module InstMEM4096(
         $readmemb("program.bin", instmemory);
     end
 
-    always @(*) begin
+    // Made synchronous for better hardware practice
+    always @(posedge Clk) begin
         if (InstRead)
-            Dataout = instmemory[Address];
+            Dataout <= instmemory[Address];
         else
-            Dataout = 32'b0;
+            Dataout <= 32'b0;
     end
 
     assign Opcode = Dataout[31:24];
@@ -590,10 +600,20 @@ module RegisterFile(
         .out(mux_out3)
     );
 
-    assign Dataout1 = RegFileRead ? mux_out1 : 8'h00;
-    assign Dataout2 = RegFileRead ? mux_out2 : 8'h00;
-    assign Dataout3 = RegFileRead ? mux_out3 : 8'h00;
+    eightbitRegwithLoad out_reg1 (
+        .Clk(Clk), .Reset(Reset), .load(RegFileRead),
+        .Datain(mux_out1), .Dataout(Dataout1)
+    );
 
+    eightbitRegwithLoad out_reg2 (
+        .Clk(Clk), .Reset(Reset), .load(RegFileRead),
+        .Datain(mux_out2), .Dataout(Dataout2)
+    );
+
+    eightbitRegwithLoad out_reg3 (
+        .Clk(Clk), .Reset(Reset), .load(RegFileRead),
+        .Datain(mux_out3), .Dataout(Dataout3)
+    );
 endmodule
 
 // SRAM 256
@@ -823,4 +843,4 @@ module TimingGen(
             {T0, T1, T2, T3, T4} <= {T4, T0, T1, T2, T3};
         end
     end
-endmodule 
+endmodule

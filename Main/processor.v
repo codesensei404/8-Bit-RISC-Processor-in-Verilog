@@ -6,13 +6,11 @@ module processor(
     input [7:0] InpExtWorld3,
     input [7:0] InpExtWorld4,
     output [7:0] OutExtWorld1,
-    output [7:0] OutExtWorld2,
+    output [7:0] OutExtWorld2, 
     output [7:0] OutExtWorld3,
     output [7:0] OutExtWorld4
 );
 
-    // Internal Wire Declarations according to doc file    
-    // Timing Wires
     wire T0, T1, T2, T3, T4;
     
     // Control Signals Wires

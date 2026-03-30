@@ -446,12 +446,13 @@ module InstMEM4096(
         $readmemb("program.bin", instmemory);
     end
 
-    // Made synchronous for better hardware practice
-    always @(posedge Clk) begin
-        if (InstRead)
+    // Use Reset to safely initialize the output to a NOP instruction
+    always @(posedge Clk or posedge Reset) begin
+        if (Reset) begin
+            Dataout <= 32'b0; // Gives the CPU a valid starting state!
+        end else if (InstRead) begin
             Dataout <= instmemory[Address];
-        else
-            Dataout <= 32'b0;
+        end
     end
 
     assign Opcode = Dataout[31:24];
@@ -713,7 +714,7 @@ module Stack256(
     );
 
     // PUSH: write at SP, then SP++
-    // POP:  read from SP-1, then SP--
+    // POP: read from SP-1, then SP--
     MUX4to1_8bit mux_sp_next (
         .in0(SP_current),
         .in1(sp_minus),   

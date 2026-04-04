@@ -1,0 +1,49 @@
+[*]
+[*] GTKWave Analyzer v3.3.100 (w)1999-2019 BSI
+[*] Sat Apr 04 09:26:59 2026
+[*]
+[dumpfile] "C:\Users\ABDUL\Downloads\Projects\COA\RISC_Processor\Main\wave.vcd"
+[dumpfile_mtime] "Sat Apr 04 09:26:48 2026"
+[dumpfile_size] 27764
+[savefile] "C:\Users\ABDUL\Downloads\Projects\COA\RISC_Processor\Main\format.gtkw"
+[timestart] 0
+[size] 1536 793
+[pos] -1 -1
+*-16.000000 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1
+[treeopen] processor_tb.
+[treeopen] processor_tb.uut.
+[treeopen] processor_tb.uut.reg_file.
+[treeopen] processor_tb.uut.reg_file.reg_array[0].
+[sst_width] 197
+[signals_width] 134
+[sst_expanded] 1
+[sst_vpaned_height] 221
+@28
+processor_tb.Clk
+processor_tb.Reset
+@22
+processor_tb.uut.alu_unit.Opcode[7:0]
+processor_tb.uut.alu_unit.Operand1[7:0]
+processor_tb.uut.alu_unit.Operand2[7:0]
+@28
+processor_tb.uut.alu_unit.Cflag
+processor_tb.uut.alu_unit.Zflag
+processor_tb.uut.timer.T0
+processor_tb.uut.timer.T1
+processor_tb.uut.timer.T2
+processor_tb.uut.timer.T3
+processor_tb.uut.timer.T4
+processor_tb.uut.pc_unit.PCenable
+@22
+processor_tb.uut.pc_unit.PC[11:0]
+processor_tb.uut.alu_unit.ALUout[7:0]
+processor_tb.uut.alu_unit.ALUout2[7:0]
+@28
+processor_tb.uut.reg_file.RegFileRead
+processor_tb.uut.reg_file.RegFileWrite
+@23
+processor_tb.uut.reg_file.Destin[3:0]
+@22
+processor_tb.uut.reg_file.Datain[7:0]
+[pattern_trace] 1
+[pattern_trace] 0

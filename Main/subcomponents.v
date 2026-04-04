@@ -45,7 +45,7 @@ module ALU8(
             8'h04, 8'h05, 8'h07, 8'h08: begin 
                 temp9 = {1'b0, Operand1} + {1'b0, ~Operand2} + 9'b0_0000_0001;
                 next_ALUout = temp9[7:0];
-                next_C = temp9[8];
+                next_C = ~temp9[8];
                 next_Z = (temp9[7:0] == 8'h00);
             end
             8'h06: begin 

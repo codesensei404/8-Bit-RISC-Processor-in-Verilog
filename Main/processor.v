@@ -41,17 +41,7 @@ module processor(
     wire [7:0] Stack_out;
     wire [7:0] Inport_out;
 
-
-    // =========================================================
-    // FIX 1 (POP + RET): Latch Stack_out on T3 posedge.
-    //
-    // Stack256 uses a combinational SRAM read. After the T3
-    // clock edge, the SP register has already decremented, so
-    // Stack_out changes to an invalid address before T4 arrives.
-    // Latching on T3 captures the correct data while SP is still
-    // pointing at the right location, and holds it stable through
-    // the T4 write-back and PC-update stages.
-    // =========================================================
+    // POP + RET logic
     reg [7:0] stack_out_latched;
     always @(posedge Clk or posedge Reset) begin
         if (Reset)
@@ -61,37 +51,27 @@ module processor(
     end
 
 
-    // --- MUX and Routing Logic ---
+    // MUX and Routing Logic
 
-    // 1. Multiplexing Memory Outputs (SRAM vs Stack) for WriteBack.
-    //    FIX 1 (cont.): Use stack_out_latched instead of Stack_out so
-    //    that POP writeback gets the data captured at T3, not stale T4 data.
+    // Multiplexing Memory Outputs (SRAM vs Stack) for WriteBack.
     wire [7:0] combined_mem_out;
     assign combined_mem_out = (Opcode == 8'h26) ? stack_out_latched : SRAM_out;
 
-    // 2. Multiplexing Stack Write Data.
-    //    FIX 2 (CALL): CALL must push the return address (current PC, which
-    //    equals the address of the instruction after CALL because the PC
-    //    already incremented during IF at T0). Previously this pushed
-    //    RF_Dataout1 (a register), losing the return address entirely.
+    // Multiplexing Stack Write Data.
     wire [7:0] stack_write_data;
     assign stack_write_data = (Opcode == 8'h27) ? ALUout2      // MULT: push high byte
-                            : (Opcode == 8'h23) ? PC[7:0]      // CALL: push return addr
+                            : (Opcode == 8'h23) ? (PC[7:0] + 8'h01)     // CALL: push return addr
                             :                     RF_Dataout1; // PUSH: push register
 
-    // 3. FIX 3 (MOVI): Operand1 MUX.
+
     //    For MOVI (8'h11), ImmData must enter the ALU as Operand1
-    //    so that the ALU computes ImmData + 0x00 and latches the
-    //    result into ALUout. Previously Operand1 was always RF_Dataout1,
-    //    so ImmData never reached the ALU at all.
+    //    so that the ALU computes ImmData + 0x00
     wire [7:0] alu_operand1_in;
     assign alu_operand1_in = (Opcode == 8'h11) ? ImmData : RF_Dataout1;
 
-    // 4. Operand2 MUX Logic.
-    //    FIX 3 (cont.): For MOVI, force Operand2 = 0x00 so the ALU
+
     //    computes ImmData + 0x00 = ImmData, giving a clean passthrough.
     //    Existing immediate ops (ADDI, SUBI, CMPI, ANDI, ORI, EXORI)
-    //    still route ImmData as Operand2 as before.
     wire is_imm_op = (Opcode == 8'h02 || Opcode == 8'h05 || Opcode == 8'h08 || 
                       Opcode == 8'h0A || Opcode == 8'h0C || Opcode == 8'h0E);
     wire [7:0] alu_operand2_in;
@@ -105,17 +85,15 @@ module processor(
     wire [11:0] sram_addr_in = is_xpointer_op ? XP   : ADDR;
     wire [7:0]  sram_data_in = (Opcode == 8'h17) ? RF_Dataout3 : RF_Dataout1;
 
-    // 6. FIX 4 (RET): PC next-value selection.
+
     //    RET (8'h24) must reload PC from the stack. Use stack_out_latched
     //    (captured at T3 posedge) so PCupdate in T4 gets the correct value.
-    //    Previously Stack_out was used directly, which is combinationally
-    //    invalid after the T3 clock edge updates SP.
     wire [11:0] pc_next_val;
     assign pc_next_val = (Opcode == 8'h24) ? {4'b0000, stack_out_latched}
                        :                      ADDR;
 
 
-    // --- Module Instances ---
+    // Module Instances
 
     // 1. Timing Generator
     TimingGen timer (
@@ -193,9 +171,6 @@ module processor(
     );
 
     // 6. ALU (8-Bit)
-    //    FIX 3 (cont.): Now uses alu_operand1_in and alu_operand2_in
-    //    instead of raw RF_Dataout1 / RF_Dataout2, so MOVI correctly
-    //    feeds ImmData into Operand1 and 0x00 into Operand2.
     ALU8 alu_unit (
         .Clk(Clk),
         .Reset(Reset),

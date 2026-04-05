@@ -81,14 +81,7 @@ module ALU8(
                 next_C = temp9[8];
                 next_Z = (next_ALUout == 8'h00);
             end
-            // =====================================================
-            // FIX 3 (MOVI): Add opcode 8'h11 to ALU case.
-            // processor.v routes ImmData -> Operand1 and 0x00 ->
-            // Operand2 for MOVI. The ALU does ADD here reusing the
-            // 8'h01/8'h02 path, so we just need this case to fall
-            // through to the ADD logic. We handle it explicitly for
-            // clarity and to keep flags from updating (no flag change
-            // is needed for MOVI per the spec).
+            
             8'h11: begin
                 next_ALUout = Operand1 + Operand2; // ImmData + 0x00 = ImmData
                 next_Z = Zflag;                    // MOVI does not affect flags
@@ -100,10 +93,7 @@ module ALU8(
                 next_Z = Zflag;
                 next_C = Cflag;
             end
-            // =====================================================
-            // FIX 4 (MOVF): Add opcode 8'h13 to ALU case.
-            // ALUSave now fires for MOVF (fixed in ControlLogic),
-            // so the ALU must produce the correct output here.
+        
             8'h13: begin
                 next_ALUout = {Cflag, 6'b000000, Zflag};
                 next_Z = Zflag;  // MOVF does not affect flags
@@ -266,22 +256,11 @@ module ControlLogic(
             8'h09, 8'h0A, 8'h0B, 8'h0C, 8'h0D, 8'h0E, 8'h0F, 8'h10: begin
                 is_alu = 1; is_alu_wb = 1; is_flag_update = 1;
             end
-            // ==========================================================
-            // FIX 3 (MOVI): Set is_alu=1 and is_alu_wb=1 so that
-            // ALUSave fires at T2, latching ImmData+0x00 into ALUout.
-            // WBsel is changed to 2'b00 (ALU path) in the WBsel block.
-            // Previously is_alu=0 meant ALUSave never fired and ALUout
-            // was never updated.
-            // ==========================================================
+        
             8'h11: begin is_movi = 1; is_alu = 1; is_alu_wb = 1; end
 
             8'h12: begin is_alu = 1; is_alu_wb = 1; is_mov = 1; end
 
-            // ==========================================================
-            // FIX 4 (MOVF): Set is_alu=1 and is_alu_wb=1 so that
-            // ALUSave fires at T2, latching {Cflag,6'b0,Zflag} into
-            // ALUout. Previously is_alu=0 meant ALUSave never fired.
-            // ==========================================================
             8'h13: begin is_movf = 1; is_alu = 1; is_alu_wb = 1; end
 
             8'h14: is_load = 1;
@@ -313,16 +292,6 @@ module ControlLogic(
 
         if (invalid_op)             WBsel = 2'b00; // safety fallback
         else if (is_load || is_pop) WBsel = 2'b01; // memory / stack
-        // ==========================================================
-        // FIX 3 (cont.): Remove is_movi from this condition.
-        // MOVI now goes through the ALU (WBsel=2'b00) like other ALU
-        // instructions. Previously WBsel=2'b10 bypassed the ALU and
-        // wrote ImmData directly, which was incorrect per the intended
-        // design where ImmData must flow through ALUout.
-        // is_loadi keeps WBsel=2'b10 because LOADI writes M[XP] to
-        // RD — the address is built in processor.v and the data comes
-        // straight from SRAM, not the ALU.
-        // ==========================================================
         else if (is_loadi)          WBsel = 2'b10; // immediate / LOADI direct
         else if (is_in)             WBsel = 2'b11; // input port
         else                        WBsel = 2'b00; // ALU default
@@ -702,8 +671,6 @@ module SRAM256(
     reg [7:0] datamemsmall [0:255];
     integer i;
 
-    // FIX 5 (simulation cleanliness): replaced 8'hzz with 8'h00.
-    // Driving high-Z on an internal bus causes simulator warnings.
     always @(*) begin
         if (SRAMRead)
             Dataout = datamemsmall[Address];
@@ -735,7 +702,6 @@ module SRAM4096(
     reg [7:0] datamemlarge [0:4095];
     integer i;
 
-    // FIX 5 (cont.): replaced 8'hzz with 8'h00.
     always @(*) begin
         if (SRAMRead)
             Dataout = datamemlarge[Address];

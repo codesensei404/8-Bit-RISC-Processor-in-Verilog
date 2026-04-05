@@ -41,6 +41,7 @@ module processor(
     wire [7:0] Stack_out;
     wire [7:0] Inport_out;
 
+
     // =========================================================
     // FIX 1 (POP + RET): Latch Stack_out on T3 posedge.
     //
@@ -58,6 +59,7 @@ module processor(
         else if (StackRead)
             stack_out_latched <= Stack_out;
     end
+
 
     // --- MUX and Routing Logic ---
 
@@ -77,22 +79,37 @@ module processor(
                             : (Opcode == 8'h23) ? PC[7:0]      // CALL: push return addr
                             :                     RF_Dataout1; // PUSH: push register
 
-    // 3. Immediate Operand MUX Logic (Fixes ADDI, SUBI, CMPI, etc.)
+    // 3. FIX 3 (MOVI): Operand1 MUX.
+    //    For MOVI (8'h11), ImmData must enter the ALU as Operand1
+    //    so that the ALU computes ImmData + 0x00 and latches the
+    //    result into ALUout. Previously Operand1 was always RF_Dataout1,
+    //    so ImmData never reached the ALU at all.
+    wire [7:0] alu_operand1_in;
+    assign alu_operand1_in = (Opcode == 8'h11) ? ImmData : RF_Dataout1;
+
+    // 4. Operand2 MUX Logic.
+    //    FIX 3 (cont.): For MOVI, force Operand2 = 0x00 so the ALU
+    //    computes ImmData + 0x00 = ImmData, giving a clean passthrough.
+    //    Existing immediate ops (ADDI, SUBI, CMPI, ANDI, ORI, EXORI)
+    //    still route ImmData as Operand2 as before.
     wire is_imm_op = (Opcode == 8'h02 || Opcode == 8'h05 || Opcode == 8'h08 || 
                       Opcode == 8'h0A || Opcode == 8'h0C || Opcode == 8'h0E);
-    wire [7:0] alu_operand2_in = is_imm_op ? ImmData : RF_Dataout2;
+    wire [7:0] alu_operand2_in;
+    assign alu_operand2_in = (Opcode == 8'h11) ? 8'h00       // MOVI: force 0
+                           : is_imm_op          ? ImmData     // IMM ops: use ImmData
+                           :                      RF_Dataout2; // default: register
 
-    // 4. SRAM Address and Data MUX Logic (Fixes LOADI/STOREI)
+    // 5. SRAM Address and Data MUX Logic (LOADI / STOREI)
     wire [11:0] XP = {RF_Dataout1[3:0], RF_Dataout2[7:0]};
     wire is_xpointer_op = (Opcode == 8'h15 || Opcode == 8'h17);
     wire [11:0] sram_addr_in = is_xpointer_op ? XP   : ADDR;
     wire [7:0]  sram_data_in = (Opcode == 8'h17) ? RF_Dataout3 : RF_Dataout1;
 
-    // 5. FIX 3 (RET): PC next-value selection.
-    //    RET (8'h24) must reload PC from the stack.  Previously Stack_out
-    //    was used directly here, but Stack_out is combinational and becomes
-    //    invalid after the T3 clock edge updates SP.  Use stack_out_latched
+    // 6. FIX 4 (RET): PC next-value selection.
+    //    RET (8'h24) must reload PC from the stack. Use stack_out_latched
     //    (captured at T3 posedge) so PCupdate in T4 gets the correct value.
+    //    Previously Stack_out was used directly, which is combinationally
+    //    invalid after the T3 clock edge updates SP.
     wire [11:0] pc_next_val;
     assign pc_next_val = (Opcode == 8'h24) ? {4'b0000, stack_out_latched}
                        :                      ADDR;
@@ -176,10 +193,13 @@ module processor(
     );
 
     // 6. ALU (8-Bit)
+    //    FIX 3 (cont.): Now uses alu_operand1_in and alu_operand2_in
+    //    instead of raw RF_Dataout1 / RF_Dataout2, so MOVI correctly
+    //    feeds ImmData into Operand1 and 0x00 into Operand2.
     ALU8 alu_unit (
         .Clk(Clk),
         .Reset(Reset),
-        .Operand1(RF_Dataout1),
+        .Operand1(alu_operand1_in),
         .Operand2(alu_operand2_in),
         .Opcode(Opcode),
         .ALUSave(ALUSave),

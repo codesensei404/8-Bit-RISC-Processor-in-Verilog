@@ -81,16 +81,33 @@ module ALU8(
                 next_C = temp9[8];
                 next_Z = (next_ALUout == 8'h00);
             end
+            // =====================================================
+            // FIX 3 (MOVI): Add opcode 8'h11 to ALU case.
+            // processor.v routes ImmData -> Operand1 and 0x00 ->
+            // Operand2 for MOVI. The ALU does ADD here reusing the
+            // 8'h01/8'h02 path, so we just need this case to fall
+            // through to the ADD logic. We handle it explicitly for
+            // clarity and to keep flags from updating (no flag change
+            // is needed for MOVI per the spec).
+            8'h11: begin
+                next_ALUout = Operand1 + Operand2; // ImmData + 0x00 = ImmData
+                next_Z = Zflag;                    // MOVI does not affect flags
+                next_C = Cflag;
+            end
             8'h12: begin 
-                // MOV RD <- RS1: Pass Operand1 straight through to WriteBack
+                // MOV RD <- RS1: pass Operand1 straight through
                 next_ALUout = Operand1;
                 next_Z = Zflag;
                 next_C = Cflag;
             end
-            8'h13: begin 
+            // =====================================================
+            // FIX 4 (MOVF): Add opcode 8'h13 to ALU case.
+            // ALUSave now fires for MOVF (fixed in ControlLogic),
+            // so the ALU must produce the correct output here.
+            8'h13: begin
                 next_ALUout = {Cflag, 6'b000000, Zflag};
-                next_Z = (next_ALUout == 8'h00);
-                next_C = 1'b0;
+                next_Z = Zflag;  // MOVF does not affect flags
+                next_C = Cflag;
             end
             8'h18: begin 
                 next_ALUout = {1'b0, Operand1[7:1]};
@@ -128,7 +145,7 @@ module ALU8(
                 next_Z = (next_ALUout == 8'h00);
             end
             8'h27: begin 
-                // MULT uses upper 8 bits for overflow.
+                // MULT: upper 8 bits pushed to stack, lower 8 bits to RD
                 temp16 = Operand1 * Operand2;
                 next_ALUout = temp16[7:0];
                 next_ALUout2 = temp16[15:8];
@@ -165,6 +182,7 @@ module ALU8(
     end
 endmodule
 
+
 // WriteBack MUX
 module WriteBackMUX(
     input [7:0] alu_out,
@@ -184,6 +202,7 @@ module WriteBackMUX(
         endcase
     end
 endmodule
+
 
 // Control Logic
 module ControlLogic(
@@ -237,105 +256,149 @@ module ControlLogic(
         invalid_op = 0;
 
         case (Opcode)
-            8'h00: ; 
-            8'h01, 8'h02, 8'h03, 8'h04, 8'h05, 8'h06: begin is_alu = 1; is_alu_wb = 1; is_flag_update = 1; end
-            8'h07, 8'h08: begin is_alu = 1; is_flag_update = 1; end
-            8'h09, 8'h0A, 8'h0B, 8'h0C, 8'h0D, 8'h0E, 8'h0F, 8'h10: begin is_alu = 1; is_alu_wb = 1; is_flag_update = 1; end
-            8'h11: is_movi = 1; 
-            8'h12: begin is_alu = 1; is_alu_wb = 1; is_mov = 1; end  
-            8'h13: is_movf = 1; 
-            8'h14: is_load = 1; 
-            8'h15: is_loadi = 1; 
+            8'h00: ; // NOP
+            8'h01, 8'h02, 8'h03, 8'h04, 8'h05, 8'h06: begin
+                is_alu = 1; is_alu_wb = 1; is_flag_update = 1;
+            end
+            8'h07, 8'h08: begin
+                is_alu = 1; is_flag_update = 1;  // CMP/CMPI: no writeback
+            end
+            8'h09, 8'h0A, 8'h0B, 8'h0C, 8'h0D, 8'h0E, 8'h0F, 8'h10: begin
+                is_alu = 1; is_alu_wb = 1; is_flag_update = 1;
+            end
+            // ==========================================================
+            // FIX 3 (MOVI): Set is_alu=1 and is_alu_wb=1 so that
+            // ALUSave fires at T2, latching ImmData+0x00 into ALUout.
+            // WBsel is changed to 2'b00 (ALU path) in the WBsel block.
+            // Previously is_alu=0 meant ALUSave never fired and ALUout
+            // was never updated.
+            // ==========================================================
+            8'h11: begin is_movi = 1; is_alu = 1; is_alu_wb = 1; end
+
+            8'h12: begin is_alu = 1; is_alu_wb = 1; is_mov = 1; end
+
+            // ==========================================================
+            // FIX 4 (MOVF): Set is_alu=1 and is_alu_wb=1 so that
+            // ALUSave fires at T2, latching {Cflag,6'b0,Zflag} into
+            // ALUout. Previously is_alu=0 meant ALUSave never fired.
+            // ==========================================================
+            8'h13: begin is_movf = 1; is_alu = 1; is_alu_wb = 1; end
+
+            8'h14: is_load = 1;
+            8'h15: is_loadi = 1;
             8'h16: is_store = 1;
             8'h17: is_storei = 1;
-            8'h18, 8'h19, 8'h1A, 8'h1B, 8'h1C, 8'h1D, 8'h1E: begin is_alu = 1; is_alu_wb = 1; is_flag_update = 1; end
-            8'h1F: is_jmp_z = 1;
+            8'h18, 8'h19, 8'h1A, 8'h1B, 8'h1C, 8'h1D, 8'h1E: begin
+                is_alu = 1; is_alu_wb = 1; is_flag_update = 1;
+            end
+            8'h1F: is_jmp_z  = 1;
             8'h20: is_jmp_nz = 1;
-            8'h21: is_jmp_c = 1;
+            8'h21: is_jmp_c  = 1;
             8'h22: is_jmp_nc = 1;
-            8'h23: is_call = 1;
-            8'h24: is_ret = 1;
-            8'h25: is_push = 1;
-            8'h26: is_pop = 1; 
+            8'h23: is_call   = 1;
+            8'h24: is_ret    = 1;
+            8'h25: is_push   = 1;
+            8'h26: is_pop    = 1;
             8'h27: begin is_alu = 1; is_alu_wb = 1; is_flag_update = 1; is_mult = 1; end
-            8'h28: is_in = 1; 
-            8'h29: is_out = 1;
-            8'h2A: is_jmp = 1;
+            8'h28: is_in     = 1;
+            8'h29: is_out    = 1;
+            8'h2A: is_jmp    = 1;
             default: invalid_op = 1;
         endcase
     end
 
-    // WriteBack Select Logic (Decoupled & Safe)
+    // WriteBack Select Logic
     always @(*) begin
-        WBsel = 2'b00; // default ALU path
+        WBsel = 2'b00; // default: ALU path
 
-        if (invalid_op)               WBsel = 2'b00; // safety fallback
-        else if (is_load || is_pop)   WBsel = 2'b01; // memory
-        else if (is_movi || is_loadi) WBsel = 2'b10; // immediate
-        else if (is_in)               WBsel = 2'b11; // input
-        else                          WBsel = 2'b00; // ALU/MOV default
+        if (invalid_op)             WBsel = 2'b00; // safety fallback
+        else if (is_load || is_pop) WBsel = 2'b01; // memory / stack
+        // ==========================================================
+        // FIX 3 (cont.): Remove is_movi from this condition.
+        // MOVI now goes through the ALU (WBsel=2'b00) like other ALU
+        // instructions. Previously WBsel=2'b10 bypassed the ALU and
+        // wrote ImmData directly, which was incorrect per the intended
+        // design where ImmData must flow through ALUout.
+        // is_loadi keeps WBsel=2'b10 because LOADI writes M[XP] to
+        // RD — the address is built in processor.v and the data comes
+        // straight from SRAM, not the ALU.
+        // ==========================================================
+        else if (is_loadi)          WBsel = 2'b10; // immediate / LOADI direct
+        else if (is_in)             WBsel = 2'b11; // input port
+        else                        WBsel = 2'b00; // ALU default
     end
 
     // Stage Control Signal Generation
     always @(*) begin
-        InstRead = 1'b0;
-        PCenable = 1'b0;
-        PCupdate = 1'b0;
-        SRAMRead = 1'b0;
-        SRAMWrite = 1'b0;
-        StackRead = 1'b0;
-        StackWrite = 1'b0;
-        ALUSave = 1'b0;
-        ZflagSave = 1'b0;
-        CflagSave = 1'b0;
-        INportRead = 1'b0;
+        InstRead     = 1'b0;
+        PCenable     = 1'b0;
+        PCupdate     = 1'b0;
+        SRAMRead     = 1'b0;
+        SRAMWrite    = 1'b0;
+        StackRead    = 1'b0;
+        StackWrite   = 1'b0;
+        ALUSave      = 1'b0;
+        ZflagSave    = 1'b0;
+        CflagSave    = 1'b0;
+        INportRead   = 1'b0;
         OUTportWrite = 1'b0;
-        RegFileRead = 1'b0;
+        RegFileRead  = 1'b0;
         RegFileWrite = 1'b0;
 
-        // Stall CPU implicitly on invalid opcode
         if (!Reset && !invalid_op) begin
+
+            // T0: Instruction Fetch
             if (T0) begin
                 InstRead = 1'b1;
             end
-            
+
+            // T1: Register File Read
             if (T1) begin
-                if (is_alu || is_store || is_storei || is_push || is_out || is_mov || is_movf || is_load || is_loadi || is_pop || is_in) begin
+                if (is_alu || is_store || is_storei || is_push || is_out ||
+                    is_mov || is_movf || is_load || is_loadi || is_pop || is_in) begin
                     RegFileRead = 1'b1;
                 end
+                // Note: is_movi intentionally excluded — no source register needed.
+                // is_call intentionally excluded — pushes PC, not a register.
             end
-            
+
+            // T2: Execute (ALU)
             if (T2) begin
-                if (is_alu) ALUSave = 1'b1;
+                if (is_alu)         ALUSave   = 1'b1;
                 if (is_flag_update) begin
                     ZflagSave = 1'b1;
                     CflagSave = 1'b1;
                 end
+                // MOVI and MOVF: is_alu=1 now, so ALUSave fires here correctly.
             end
-            
+
+            // T3: Memory / Stack / IO
             if (T3) begin
-                if (is_load || is_loadi) SRAMRead = 1'b1;
-                if (is_store || is_storei) SRAMWrite = 1'b1;
-                if (is_push || is_call || is_mult) StackWrite = 1'b1; // Fixed MULT logic here
-                if (is_pop || is_ret) StackRead = 1'b1;
-                if (is_in) INportRead = 1'b1;
-                if (is_out) OUTportWrite = 1'b1;
+                if (is_load || is_loadi)          SRAMRead     = 1'b1;
+                if (is_store || is_storei)         SRAMWrite    = 1'b1;
+                if (is_push || is_call || is_mult) StackWrite   = 1'b1;
+                if (is_pop  || is_ret)             StackRead    = 1'b1;
+                if (is_in)                         INportRead   = 1'b1;
+                if (is_out)                        OUTportWrite = 1'b1;
             end
-            
+
+            // T4: Write Back + PC Update
             if (T4) begin
-                if (is_alu_wb || is_load || is_loadi || is_pop || is_in || is_mov || is_movi || is_movf) begin
+                if (is_alu_wb || is_load || is_loadi || is_pop ||
+                    is_in || is_mov || is_movi || is_movf) begin
                     RegFileWrite = 1'b1;
                 end
-                
-                PCupdate = (is_jmp || is_call || is_ret || 
-                           (is_jmp_z && Zflag) || (is_jmp_nz && !Zflag) || 
-                           (is_jmp_c && Cflag) || (is_jmp_nc && !Cflag));
+
+                PCupdate = (is_jmp || is_call || is_ret ||
+                           (is_jmp_z  &&  Zflag) || (is_jmp_nz && !Zflag) ||
+                           (is_jmp_c  &&  Cflag) || (is_jmp_nc && !Cflag));
                 PCenable = !PCupdate;
             end
         end
     end
 
 endmodule
+
 
 // Eight Bit Register with Load
 module eightbitRegwithLoad(
@@ -354,6 +417,7 @@ module eightbitRegwithLoad(
     end
 endmodule
 
+
 // Decoder 4-to-16 with Enable
 module Decoder4to16_withE(
     input enable,
@@ -367,6 +431,7 @@ module Decoder4to16_withE(
             out = 16'b0;
     end
 endmodule
+
 
 // InPort
 module INport(
@@ -394,6 +459,7 @@ module INport(
         end
     end
 endmodule
+
 
 // OutPort
 module OUTport(
@@ -424,7 +490,8 @@ module OUTport(
     end
 endmodule
 
-// Instant Memory 4096
+
+// Instruction Memory 4096
 module InstMEM4096(
     input Clk,
     input Reset,
@@ -446,24 +513,24 @@ module InstMEM4096(
         $readmemb("program.bin", instmemory);
     end
 
-    // Use Reset to safely initialize the output to a NOP instruction
     always @(posedge Clk or posedge Reset) begin
         if (Reset) begin
-            Dataout <= 32'b0; // Gives the CPU a valid starting state!
+            Dataout <= 32'b0;
         end else if (InstRead) begin
             Dataout <= instmemory[Address];
         end
     end
 
-    assign Opcode = Dataout[31:24];
-    assign Destin = Dataout[23:20];
+    assign Opcode  = Dataout[31:24];
+    assign Destin  = Dataout[23:20];
     assign Source1 = Dataout[19:16];
     assign Source2 = Dataout[15:12];
-    assign ADDR = Dataout[11:0];
+    assign ADDR    = Dataout[11:0];
     assign ImmData = Dataout[7:0];
     assign Source3 = Dataout[3:0];
-    assign ADDR4 = Dataout[3:0];
+    assign ADDR4   = Dataout[3:0];
 endmodule
+
 
 // MUX 4-to-1 8-Bit
 module MUX4to1_8bit(
@@ -485,24 +552,26 @@ module MUX4to1_8bit(
     end
 endmodule
 
+
 // MUX 16-to-1 8-Bit
 module MUX16to1_8bit(
-    input [7:0] r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15,
+    input [7:0] r0, r1, r2, r3, r4, r5, r6, r7,
+    input [7:0] r8, r9, r10, r11, r12, r13, r14, r15,
     input [3:0] sel,
     output reg [7:0] out
 );
     always @(*) begin
         case(sel)
-            4'd0: out = r0;
-            4'd1: out = r1;
-            4'd2: out = r2;
-            4'd3: out = r3;
-            4'd4: out = r4;
-            4'd5: out = r5;
-            4'd6: out = r6;
-            4'd7: out = r7;
-            4'd8: out = r8;
-            4'd9: out = r9;
+            4'd0:  out = r0;
+            4'd1:  out = r1;
+            4'd2:  out = r2;
+            4'd3:  out = r3;
+            4'd4:  out = r4;
+            4'd5:  out = r5;
+            4'd6:  out = r6;
+            4'd7:  out = r7;
+            4'd8:  out = r8;
+            4'd9:  out = r9;
             4'd10: out = r10;
             4'd11: out = r11;
             4'd12: out = r12;
@@ -513,6 +582,7 @@ module MUX16to1_8bit(
         endcase
     end
 endmodule
+
 
 // Program Counter
 module ProgCounter(
@@ -533,6 +603,7 @@ module ProgCounter(
         end
     end
 endmodule
+
 
 // Register File
 module RegisterFile(
@@ -575,29 +646,29 @@ module RegisterFile(
     endgenerate
 
     MUX16to1_8bit mux1 (
-        .r0(reg_data[0]), .r1(reg_data[1]), .r2(reg_data[2]), .r3(reg_data[3]), 
-        .r4(reg_data[4]), .r5(reg_data[5]), .r6(reg_data[6]), .r7(reg_data[7]), 
-        .r8(reg_data[8]), .r9(reg_data[9]), .r10(reg_data[10]), .r11(reg_data[11]), 
+        .r0(reg_data[0]),   .r1(reg_data[1]),   .r2(reg_data[2]),   .r3(reg_data[3]),
+        .r4(reg_data[4]),   .r5(reg_data[5]),   .r6(reg_data[6]),   .r7(reg_data[7]),
+        .r8(reg_data[8]),   .r9(reg_data[9]),   .r10(reg_data[10]), .r11(reg_data[11]),
         .r12(reg_data[12]), .r13(reg_data[13]), .r14(reg_data[14]), .r15(reg_data[15]),
-        .sel(Source1), 
+        .sel(Source1),
         .out(mux_out1)
     );
 
     MUX16to1_8bit mux2 (
-        .r0(reg_data[0]), .r1(reg_data[1]), .r2(reg_data[2]), .r3(reg_data[3]), 
-        .r4(reg_data[4]), .r5(reg_data[5]), .r6(reg_data[6]), .r7(reg_data[7]), 
-        .r8(reg_data[8]), .r9(reg_data[9]), .r10(reg_data[10]), .r11(reg_data[11]), 
+        .r0(reg_data[0]),   .r1(reg_data[1]),   .r2(reg_data[2]),   .r3(reg_data[3]),
+        .r4(reg_data[4]),   .r5(reg_data[5]),   .r6(reg_data[6]),   .r7(reg_data[7]),
+        .r8(reg_data[8]),   .r9(reg_data[9]),   .r10(reg_data[10]), .r11(reg_data[11]),
         .r12(reg_data[12]), .r13(reg_data[13]), .r14(reg_data[14]), .r15(reg_data[15]),
-        .sel(Source2), 
+        .sel(Source2),
         .out(mux_out2)
     );
 
     MUX16to1_8bit mux3 (
-        .r0(reg_data[0]), .r1(reg_data[1]), .r2(reg_data[2]), .r3(reg_data[3]), 
-        .r4(reg_data[4]), .r5(reg_data[5]), .r6(reg_data[6]), .r7(reg_data[7]), 
-        .r8(reg_data[8]), .r9(reg_data[9]), .r10(reg_data[10]), .r11(reg_data[11]), 
+        .r0(reg_data[0]),   .r1(reg_data[1]),   .r2(reg_data[2]),   .r3(reg_data[3]),
+        .r4(reg_data[4]),   .r5(reg_data[5]),   .r6(reg_data[6]),   .r7(reg_data[7]),
+        .r8(reg_data[8]),   .r9(reg_data[9]),   .r10(reg_data[10]), .r11(reg_data[11]),
         .r12(reg_data[12]), .r13(reg_data[13]), .r14(reg_data[14]), .r15(reg_data[15]),
-        .sel(Source3), 
+        .sel(Source3),
         .out(mux_out3)
     );
 
@@ -617,6 +688,7 @@ module RegisterFile(
     );
 endmodule
 
+
 // SRAM 256
 module SRAM256(
     input Clk,
@@ -630,24 +702,25 @@ module SRAM256(
     reg [7:0] datamemsmall [0:255];
     integer i;
 
+    // FIX 5 (simulation cleanliness): replaced 8'hzz with 8'h00.
+    // Driving high-Z on an internal bus causes simulator warnings.
     always @(*) begin
-        if (SRAMRead) begin
+        if (SRAMRead)
             Dataout = datamemsmall[Address];
-        end else begin
-            Dataout = 8'00;
-        end
+        else
+            Dataout = 8'h00;
     end
 
     always @(posedge Clk or posedge Reset) begin
         if (Reset) begin
-            for (i = 0; i < 256; i = i + 1) begin
-                datamemsmall[i] <= 8'b00000000;
-            end
+            for (i = 0; i < 256; i = i + 1)
+                datamemsmall[i] <= 8'h00;
         end else if (SRAMWrite && !SRAMRead) begin
             datamemsmall[Address] <= Datain;
         end
     end
 endmodule
+
 
 // SRAM 4096
 module SRAM4096(
@@ -662,24 +735,24 @@ module SRAM4096(
     reg [7:0] datamemlarge [0:4095];
     integer i;
 
+    // FIX 5 (cont.): replaced 8'hzz with 8'h00.
     always @(*) begin
-        if (SRAMRead) begin
+        if (SRAMRead)
             Dataout = datamemlarge[Address];
-        end else begin
-            Dataout = 8'hzz;
-        end
+        else
+            Dataout = 8'h00;
     end
 
     always @(posedge Clk or posedge Reset) begin
         if (Reset) begin
-            for (i = 0; i < 4096; i = i + 1) begin
-                datamemlarge[i] <= 8'b00000000;
-            end
+            for (i = 0; i < 4096; i = i + 1)
+                datamemlarge[i] <= 8'h00;
         end else if (SRAMWrite && !SRAMRead) begin
             datamemlarge[Address] <= Datain;
         end
     end
 endmodule
+
 
 // Stack 256
 module Stack256(
@@ -714,11 +787,11 @@ module Stack256(
     );
 
     // PUSH: write at SP, then SP++
-    // POP: read from SP-1, then SP--
+    // POP:  read from SP-1, then SP--
     MUX4to1_8bit mux_sp_next (
         .in0(SP_current),
-        .in1(sp_minus),   
-        .in2(sp_plus),    
+        .in1(sp_minus),
+        .in2(sp_plus),
         .in3(SP_current),
         .sel(safe_op),
         .out(SP_next)
@@ -726,8 +799,8 @@ module Stack256(
 
     MUX4to1_8bit mux_sram_addr (
         .in0(SP_current),
-        .in1(sp_minus),   
-        .in2(SP_current), 
+        .in1(sp_minus),
+        .in2(SP_current),
         .in3(SP_current),
         .sel(safe_op),
         .out(SRAM_address)
@@ -753,14 +826,8 @@ module Stack256(
 
     assign Dataout = sram_out;
 
-    // eightbitRegwithLoad dataout_reg (
-    //     .Clk(Clk),
-    //     .Reset(Reset),
-    //     .load(safe_sram_read),
-    //     .Datain(sram_out),
-    //     .Dataout(Dataout)
-    // );
 endmodule
+
 
 // Stack Control Logic
 module StackControlLogic(
@@ -775,55 +842,50 @@ module StackControlLogic(
     output reg [7:0] sp_minus
 );
     always @(*) begin
-        if (SP == 8'hFF) begin
-            sp_plus = 8'hFF;
-        end else begin
-            sp_plus = SP + 1;
-        end
-
-        if (SP == 8'h00) begin
-            sp_minus = 8'h00;
-        end else begin
-            sp_minus = SP - 1;
-        end
+        sp_plus  = (SP == 8'hFF) ? 8'hFF : SP + 1;
+        sp_minus = (SP == 8'h00) ? 8'h00 : SP - 1;
 
         if (StackRead && StackWrite) begin
-            safe_op = 2'b00;
-            sp_load = 1'b0;
+            // Conflict: do nothing
+            safe_op        = 2'b00;
+            sp_load        = 1'b0;
             safe_sram_write = 1'b0;
-            safe_sram_read = 1'b0;
+            safe_sram_read  = 1'b0;
         end else if (StackWrite) begin
             if (SP == 8'hFF) begin
-                safe_op = 2'b00;
-                sp_load = 1'b0;
+                // Stack full: do nothing
+                safe_op        = 2'b00;
+                sp_load        = 1'b0;
                 safe_sram_write = 1'b0;
-                safe_sram_read = 1'b0;
+                safe_sram_read  = 1'b0;
             end else begin
-                safe_op = 2'b10;
-                sp_load = 1'b1;
+                safe_op        = 2'b10; // SP_next = sp_plus
+                sp_load        = 1'b1;
                 safe_sram_write = 1'b1;
-                safe_sram_read = 1'b0;
+                safe_sram_read  = 1'b0;
             end
         end else if (StackRead) begin
             if (SP == 8'h00) begin
-                safe_op = 2'b00;
-                sp_load = 1'b0;
+                // Stack empty: do nothing
+                safe_op        = 2'b00;
+                sp_load        = 1'b0;
                 safe_sram_write = 1'b0;
-                safe_sram_read = 1'b0;
+                safe_sram_read  = 1'b0;
             end else begin
-                safe_op = 2'b01;
-                sp_load = 1'b1;
+                safe_op        = 2'b01; // SP_next = sp_minus
+                sp_load        = 1'b1;
                 safe_sram_write = 1'b0;
-                safe_sram_read = 1'b1;
+                safe_sram_read  = 1'b1;
             end
         end else begin
-            safe_op = 2'b00;
-            sp_load = 1'b0;
+            safe_op        = 2'b00;
+            sp_load        = 1'b0;
             safe_sram_write = 1'b0;
-            safe_sram_read = 1'b0;
+            safe_sram_read  = 1'b0;
         end
     end
 endmodule
+
 
 // Timing Generator
 module TimingGen(

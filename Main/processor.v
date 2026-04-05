@@ -41,16 +41,41 @@ module processor(
     wire [7:0] Stack_out;
     wire [7:0] Inport_out;
 
+    // =========================================================
+    // FIX 1 (POP + RET): Latch Stack_out on T3 posedge.
+    //
+    // Stack256 uses a combinational SRAM read. After the T3
+    // clock edge, the SP register has already decremented, so
+    // Stack_out changes to an invalid address before T4 arrives.
+    // Latching on T3 captures the correct data while SP is still
+    // pointing at the right location, and holds it stable through
+    // the T4 write-back and PC-update stages.
+    // =========================================================
+    reg [7:0] stack_out_latched;
+    always @(posedge Clk or posedge Reset) begin
+        if (Reset)
+            stack_out_latched <= 8'h00;
+        else if (StackRead)
+            stack_out_latched <= Stack_out;
+    end
 
     // --- MUX and Routing Logic ---
-    
-    // 1. Multiplexing Memory Outputs (SRAM vs Stack) for WriteBack stage
+
+    // 1. Multiplexing Memory Outputs (SRAM vs Stack) for WriteBack.
+    //    FIX 1 (cont.): Use stack_out_latched instead of Stack_out so
+    //    that POP writeback gets the data captured at T3, not stale T4 data.
     wire [7:0] combined_mem_out;
-    assign combined_mem_out = StackRead ? Stack_out : SRAM_out;
-    
-    // 2. Multiplexing Stack Write Data (MULT High Byte vs Standard Register Push)
+    assign combined_mem_out = (Opcode == 8'h26) ? stack_out_latched : SRAM_out;
+
+    // 2. Multiplexing Stack Write Data.
+    //    FIX 2 (CALL): CALL must push the return address (current PC, which
+    //    equals the address of the instruction after CALL because the PC
+    //    already incremented during IF at T0). Previously this pushed
+    //    RF_Dataout1 (a register), losing the return address entirely.
     wire [7:0] stack_write_data;
-    assign stack_write_data = (Opcode == 8'h27) ? ALUout2 : RF_Dataout1;
+    assign stack_write_data = (Opcode == 8'h27) ? ALUout2      // MULT: push high byte
+                            : (Opcode == 8'h23) ? PC[7:0]      // CALL: push return addr
+                            :                     RF_Dataout1; // PUSH: push register
 
     // 3. Immediate Operand MUX Logic (Fixes ADDI, SUBI, CMPI, etc.)
     wire is_imm_op = (Opcode == 8'h02 || Opcode == 8'h05 || Opcode == 8'h08 || 
@@ -58,13 +83,19 @@ module processor(
     wire [7:0] alu_operand2_in = is_imm_op ? ImmData : RF_Dataout2;
 
     // 4. SRAM Address and Data MUX Logic (Fixes LOADI/STOREI)
-    // Construct the 12-bit X-Pointer (XP) from RS1[3:0] and RS2[7:0]
     wire [11:0] XP = {RF_Dataout1[3:0], RF_Dataout2[7:0]};
     wire is_xpointer_op = (Opcode == 8'h15 || Opcode == 8'h17);
+    wire [11:0] sram_addr_in = is_xpointer_op ? XP   : ADDR;
+    wire [7:0]  sram_data_in = (Opcode == 8'h17) ? RF_Dataout3 : RF_Dataout1;
 
-    // Select proper SRAM inputs depending on if we are using the internal pointer or normal ADDR
-    wire [11:0] sram_addr_in = is_xpointer_op ? XP : ADDR;
-    wire [7:0] sram_data_in  = (Opcode == 8'h17) ? RF_Dataout3 : RF_Dataout1; 
+    // 5. FIX 3 (RET): PC next-value selection.
+    //    RET (8'h24) must reload PC from the stack.  Previously Stack_out
+    //    was used directly here, but Stack_out is combinational and becomes
+    //    invalid after the T3 clock edge updates SP.  Use stack_out_latched
+    //    (captured at T3 posedge) so PCupdate in T4 gets the correct value.
+    wire [11:0] pc_next_val;
+    assign pc_next_val = (Opcode == 8'h24) ? {4'b0000, stack_out_latched}
+                       :                      ADDR;
 
 
     // --- Module Instances ---
@@ -82,7 +113,7 @@ module processor(
         .Reset(Reset),
         .PCenable(PCenable),
         .PCupdate(PCupdate),
-        .Address(ADDR),     // Currently hardwired to instruction ADDR (Needs fix for RET)
+        .Address(pc_next_val),
         .PC(PC)
     );
 
@@ -149,7 +180,7 @@ module processor(
         .Clk(Clk),
         .Reset(Reset),
         .Operand1(RF_Dataout1),
-        .Operand2(alu_operand2_in),  // Multiplexed input
+        .Operand2(alu_operand2_in),
         .Opcode(Opcode),
         .ALUSave(ALUSave),
         .ZflagSave(ZflagSave),
@@ -164,10 +195,10 @@ module processor(
     SRAM4096 data_mem (
         .Clk(Clk),
         .Reset(Reset),
-        .Address(sram_addr_in),      // Multiplexed input
+        .Address(sram_addr_in),
         .SRAMRead(SRAMRead),
         .SRAMWrite(SRAMWrite),
-        .Datain(sram_data_in),       // Multiplexed input
+        .Datain(sram_data_in),
         .Dataout(SRAM_out)
     );
 
@@ -177,7 +208,7 @@ module processor(
         .Reset(Reset),
         .StackRead(StackRead),
         .StackWrite(StackWrite),
-        .Datain(stack_write_data), // Driven by our custom Stack Datain logic
+        .Datain(stack_write_data),
         .Dataout(Stack_out)
     );
 
@@ -199,7 +230,7 @@ module processor(
         .Clk(Clk),
         .Reset(Reset),
         .Address(ADDR4),
-        .Datain(RF_Dataout1), // Send data from Register Source1 to external world
+        .Datain(RF_Dataout1),
         .OUTportWrite(OUTportWrite),
         .OutExtWorld1(OutExtWorld1),
         .OutExtWorld2(OutExtWorld2),

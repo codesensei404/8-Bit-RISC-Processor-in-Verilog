@@ -634,7 +634,7 @@ module SRAM256(
         if (SRAMRead) begin
             Dataout = datamemsmall[Address];
         end else begin
-            Dataout = 8'h00;
+            Dataout = 8'00;
         end
     end
 
@@ -666,7 +666,7 @@ module SRAM4096(
         if (SRAMRead) begin
             Dataout = datamemlarge[Address];
         end else begin
-            Dataout = 8'h00;
+            Dataout = 8'hzz;
         end
     end
 
@@ -751,13 +751,15 @@ module Stack256(
         .Dataout(sram_out)
     );
 
-    eightbitRegwithLoad dataout_reg (
-        .Clk(Clk),
-        .Reset(Reset),
-        .load(safe_sram_read),
-        .Datain(sram_out),
-        .Dataout(Dataout)
-    );
+    assign Dataout = sram_out;
+
+    // eightbitRegwithLoad dataout_reg (
+    //     .Clk(Clk),
+    //     .Reset(Reset),
+    //     .load(safe_sram_read),
+    //     .Datain(sram_out),
+    //     .Dataout(Dataout)
+    // );
 endmodule
 
 // Stack Control Logic

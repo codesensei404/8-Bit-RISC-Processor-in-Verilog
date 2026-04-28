@@ -323,8 +323,8 @@ module ControlLogic(
 
             // T1: Register File Read
             if (T1) begin
-                if (is_alu || is_store || is_storei || is_push || is_out ||
-                    is_mov || is_movf || is_load || is_loadi || is_pop || is_in) begin
+                if ((is_alu && !is_movi && !is_movf) || is_store || is_storei || is_push || is_out ||
+                    is_mov) begin
                     RegFileRead = 1'b1;
                 end
                 // Note: is_movi intentionally excluded — no source register needed.

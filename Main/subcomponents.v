@@ -292,7 +292,7 @@ module ControlLogic(
 
         if (invalid_op)             WBsel = 2'b00; // safety fallback
         else if (is_load || is_pop) WBsel = 2'b01; // memory / stack
-        else if (is_loadi)          WBsel = 2'b10; // immediate / LOADI direct
+        else if (is_loadi)          WBsel = 2'b01; // LOADI: memory read via XP pointer
         else if (is_in)             WBsel = 2'b11; // input port
         else                        WBsel = 2'b00; // ALU default
     end
@@ -323,7 +323,7 @@ module ControlLogic(
 
             // T1: Register File Read
             if (T1) begin
-                if ((is_alu && !is_movi && !is_movf) || is_store || is_storei || is_push || is_out ||
+                if ((is_alu && !is_movi && !is_movf) || is_store || is_storei || is_loadi || is_push || is_out ||
                     is_mov) begin
                     RegFileRead = 1'b1;
                 end
